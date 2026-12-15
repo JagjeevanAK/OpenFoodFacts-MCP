@@ -53,7 +53,7 @@ This MCP server enables:
 
 ### Prerequisites
 
-- Node.js (v16.x or higher)
+- Node.js (v20.x or higher)
 - npm or yarn
 
 ### Installation
@@ -125,13 +125,35 @@ npm start
 
 ### Other AI Tools
 
-The server supports HTTP/SSE transport for browser-based AI tools:
+The server supports Streamable HTTP transport for browser-based AI tools. It speaks the current MCP protocol revision (`2026-07-28`) and keeps a stateless fallback for 2025-era clients:
 
 ```bash
 TRANSPORT=http PORT=3000 npm start
 ```
 
-Then connect your AI tool to `http://localhost:3000/sse`
+Then connect your AI tool to `http://localhost:3000/mcp`
+
+Local HTTP requests are protected by Host/Origin validation. For remote deployments, configure `MCP_ALLOWED_HOSTS` and `MCP_ALLOWED_ORIGINS` with comma-separated hostnames (or `*` to disable the check).
+
+### Docker & Cloud Run
+
+Build and run the production container:
+
+```bash
+docker build -t openfoodfacts-mcp .
+docker run -p 8080:8080 openfoodfacts-mcp
+```
+
+The container listens on port `8080` at `/mcp` and is ready to deploy to Cloud Run (or any container host):
+
+```bash
+gcloud run deploy openfoodfacts-mcp \
+  --source . \
+  --port 8080 \
+  --allow-unauthenticated
+```
+
+The Dockerfile sets `MCP_ALLOWED_HOSTS=*` and `MCP_ALLOWED_ORIGINS=*` so Cloud Run's dynamic hostname works out of the box. Override those environment variables with specific hostnames if you want stricter validation.
 
 ## Example Conversations
 
@@ -296,8 +318,9 @@ The server follows a modular architecture for maintainability and scalability:
   - `sampling-service.ts`: MCP sampling integration for AI-powered features
 
 **Infrastructure**
-- `src/transport/`: Communication layer (stdio for CLI/editors, HTTP for browsers)
+- `src/transport/`: Communication layer using MCP SDK v2 (`serveStdio` and `createMcpHandler`/`toNodeHandler`) for stdio and Streamable HTTP
 - `src/config/`: Server configuration
+- `Dockerfile`: Production container and Cloud Run deployment
 
 ### Data Source
 
@@ -307,9 +330,9 @@ All product data comes from [Open Food Facts](https://world.openfoodfacts.org/),
 
 ### Server Won't Start
 
-- Ensure Node.js v16+ is installed
+- Ensure Node.js v20+ is installed
 - Run `npm install` to install dependencies
-- Check that port 3000 is available (for HTTP mode)
+- Check that the configured `PORT` is available (default `28375`, or `8080` in Docker)
 
 ### AI Can't Find Tools
 

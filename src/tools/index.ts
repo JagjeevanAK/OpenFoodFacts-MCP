@@ -1,7 +1,7 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { searchProducts, getProductByBarcode } from "./product-search.js";
-import { requestSampling, createRecipeSuggestionRequest, getResponseText } from "../sampling/sampling-service.js";
+import { requestSampling, getSamplingResponse, canRequestSampling, createRecipeSuggestionRequest, getResponseText } from "../sampling/sampling-service.js";
 import { logger } from '../transport/transports.js';
 import { registerCategoryTools } from './category-tools.js';
 import { registerNutritionTools } from './nutrition-tools.js';
@@ -44,11 +44,23 @@ async function findProduct(nameOrBarcode: string): Promise<any> {
   return null;
 }
 
+function getProductName(p: any): string {
+  return p.name || p.product_name || "Product";
+}
+
+function getProductNutriScore(p: any): string {
+  return p.nutriScore || p.nutriscore_grade || "unknown";
+}
+
+function getProductIngredients(p: any): string {
+  return p.ingredients || p.ingredients_text || "unknown";
+}
+
 // Schema definitions for core tools
-const searchSchema = { query: z.string(), page: z.number().default(1), pageSize: z.number().default(10) };
-const barcodeSchema = { barcode: z.string() };
-const productSchema = { nameOrBarcode: z.string() };
-const compareSchema = { nameOrBarcode1: z.string(), nameOrBarcode2: z.string() };
+const searchSchema = z.object({ query: z.string(), page: z.number().default(1), pageSize: z.number().default(10) });
+const barcodeSchema = z.object({ barcode: z.string() });
+const productSchema = z.object({ nameOrBarcode: z.string() });
+const compareSchema = z.object({ nameOrBarcode1: z.string(), nameOrBarcode2: z.string() });
 
 /**
  * Register all MCP tools with the server
@@ -87,7 +99,7 @@ export function registerTools(server: McpServer): void {
   server.registerTool('analyzeProduct', {
     description: 'Get AI nutritional analysis of a product',
     inputSchema: productSchema
-  }, async ({ nameOrBarcode }) => {
+  }, async ({ nameOrBarcode }, ctx) => {
     if (!nameOrBarcode?.trim()) {
       return { content: [{ type: 'text' as const, text: 'Provide a product name or barcode.' }], isError: true };
     }
@@ -98,20 +110,22 @@ export function registerTools(server: McpServer): void {
     }
 
     const p = productData.product;
-    try {
-      const res = await requestSampling(server, {
-        messages: [{ role: "user" as const, content: { type: "text" as const, text: `Analyze:\n\n${JSON.stringify(p, null, 2)}` } }],
-        systemPrompt: "Nutritional expert. Provide: 1) Overview 2) Nutrition 3) Ingredients 4) Allergens 5) Health 6) Recommendations",
-        modelPreferences: { hints: [{ name: "claude-3" }], intelligencePriority: 0.9 },
-        includeContext: "thisServer" as const,
-        temperature: 0.3,
-        maxTokens: 1500
-      });
-      const header = `# ${p.product_name || "Product"} (${p.brands || "Unknown"})\n`;
-      return { content: [{ type: 'text' as const, text: header + getResponseText(res) }] };
-    } catch {
-      return { content: [{ type: 'text' as const, text: `# ${p.product_name}\nBrand: ${p.brands}\nNutri-Score: ${p.nutriscore_grade}\nIngredients: ${p.ingredients_text}` }] };
+    const res = getSamplingResponse(ctx);
+    if (!res) {
+      if (ctx.mcpReq.inputResponses === undefined && canRequestSampling(ctx, server)) {
+        return requestSampling({
+          messages: [{ role: "user", content: { type: "text", text: `Analyze:\n\n${JSON.stringify(p, null, 2)}` } }],
+          systemPrompt: "Nutritional expert. Provide: 1) Overview 2) Nutrition 3) Ingredients 4) Allergens 5) Health 6) Recommendations",
+          modelPreferences: { hints: [{ name: "claude-3" }], intelligencePriority: 0.9 },
+          temperature: 0.3,
+          maxTokens: 1500
+        });
+      }
+      return { content: [{ type: 'text' as const, text: `# ${getProductName(p)}\nBrand: ${p.brands || "Unknown"}\nNutri-Score: ${getProductNutriScore(p)}\nIngredients: ${getProductIngredients(p)}` }] };
     }
+
+    const header = `# ${getProductName(p)} (${p.brands || "Unknown"})\n`;
+    return { content: [{ type: 'text' as const, text: header + getResponseText(res) }] };
   });
 
   /**
@@ -121,7 +135,7 @@ export function registerTools(server: McpServer): void {
   server.registerTool('compareProducts', {
     description: 'Compare two products using AI',
     inputSchema: compareSchema
-  }, async ({ nameOrBarcode1, nameOrBarcode2 }) => {
+  }, async ({ nameOrBarcode1, nameOrBarcode2 }, ctx) => {
     if (!nameOrBarcode1?.trim() || !nameOrBarcode2?.trim()) {
       return { content: [{ type: 'text' as const, text: 'Provide both products.' }], isError: true };
     }
@@ -130,19 +144,21 @@ export function registerTools(server: McpServer): void {
     if (!d1?.product) return { content: [{ type: 'text' as const, text: `"${nameOrBarcode1}" not found.` }], isError: true };
     if (!d2?.product) return { content: [{ type: 'text' as const, text: `"${nameOrBarcode2}" not found.` }], isError: true };
 
-    try {
-      const res = await requestSampling(server, {
-        messages: [{ role: "user" as const, content: { type: "text" as const, text: `Compare:\n\n1:\n${JSON.stringify(d1.product)}\n\n2:\n${JSON.stringify(d2.product)}` } }],
-        systemPrompt: "Compare: 1) Overview 2) Nutrition 3) Ingredients 4) Health 5) Recommendation",
-        modelPreferences: { hints: [{ name: "claude-3" }], intelligencePriority: 0.9 },
-        includeContext: "thisServer" as const,
-        temperature: 0.2,
-        maxTokens: 2000
-      });
-      return { content: [{ type: 'text' as const, text: `# ${d1.product.product_name} vs ${d2.product.product_name}\n\n${getResponseText(res)}` }] };
-    } catch {
-      return { content: [{ type: 'text' as const, text: `# ${d1.product.product_name} vs ${d2.product.product_name}\nNutri-Score: ${d1.product.nutriscore_grade} vs ${d2.product.nutriscore_grade}` }] };
+    const res = getSamplingResponse(ctx);
+    if (!res) {
+      if (ctx.mcpReq.inputResponses === undefined && canRequestSampling(ctx, server)) {
+        return requestSampling({
+          messages: [{ role: "user", content: { type: "text", text: `Compare:\n\n1:\n${JSON.stringify(d1.product)}\n\n2:\n${JSON.stringify(d2.product)}` } }],
+          systemPrompt: "Compare: 1) Overview 2) Nutrition 3) Ingredients 4) Health 5) Recommendation",
+          modelPreferences: { hints: [{ name: "claude-3" }], intelligencePriority: 0.9 },
+          temperature: 0.2,
+          maxTokens: 2000
+        });
+      }
+      return { content: [{ type: 'text' as const, text: `# ${getProductName(d1.product)} vs ${getProductName(d2.product)}\nNutri-Score: ${getProductNutriScore(d1.product)} vs ${getProductNutriScore(d2.product)}` }] };
     }
+
+    return { content: [{ type: 'text' as const, text: `# ${getProductName(d1.product)} vs ${getProductName(d2.product)}\n\n${getResponseText(res)}` }] };
   });
 
   /**
@@ -151,7 +167,7 @@ export function registerTools(server: McpServer): void {
   server.registerTool('suggestRecipes', {
     description: 'Get AI recipe suggestions using a product',
     inputSchema: productSchema
-  }, async ({ nameOrBarcode }) => {
+  }, async ({ nameOrBarcode }, ctx) => {
     if (!nameOrBarcode?.trim()) {
       return { content: [{ type: 'text' as const, text: 'Provide a product.' }], isError: true };
     }
@@ -161,12 +177,15 @@ export function registerTools(server: McpServer): void {
       return { content: [{ type: 'text' as const, text: `"${nameOrBarcode}" not found.` }], isError: true };
     }
 
-    try {
-      const res = await requestSampling(server, createRecipeSuggestionRequest(productData.product));
-      return { content: [{ type: 'text' as const, text: `# Recipes using ${productData.product.product_name}\n\n${getResponseText(res)}` }] };
-    } catch (e: any) {
-      return { content: [{ type: 'text' as const, text: `Recipe generation failed: ${e.message}` }], isError: true };
+    const res = getSamplingResponse(ctx);
+    if (!res) {
+      if (ctx.mcpReq.inputResponses === undefined && canRequestSampling(ctx, server)) {
+        return requestSampling(createRecipeSuggestionRequest(productData.product));
+      }
+      return { content: [{ type: 'text' as const, text: 'Recipe generation failed: sampling was declined or unavailable.' }], isError: true };
     }
+
+    return { content: [{ type: 'text' as const, text: `# Recipes using ${getProductName(productData.product)}\n\n${getResponseText(res)}` }] };
   });
 
   logger.info("Core OpenFoodFacts tools registered");

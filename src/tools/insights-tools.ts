@@ -1,4 +1,4 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
     getQuestions,
@@ -9,11 +9,11 @@ import { INSIGHT_TYPES } from './types.js';
 import { logger } from '../transport/transports.js';
 
 // Schema definitions
-const barcodeSchema = {
+const barcodeSchema = z.object({
     barcode: z.string().describe('Product barcode (EAN/UPC)')
-};
+});
 
-const insightsQuerySchema = {
+const insightsQuerySchema = z.object({
     barcode: z.string().optional().describe('Filter by product barcode'),
     insightType: z.enum([
         'label', 'category', 'product_weight', 'brand', 'expiration_date',
@@ -22,9 +22,9 @@ const insightsQuerySchema = {
     country: z.string().optional().describe('Filter by country'),
     count: z.number().default(10).describe('Number of insights to return'),
     page: z.number().default(1).describe('Page number')
-};
+});
 
-const questionsQuerySchema = {
+const questionsQuerySchema = z.object({
     barcode: z.string().optional().describe('Filter by product barcode'),
     insightType: z.enum([
         'label', 'category', 'product_weight', 'brand', 'expiration_date',
@@ -32,7 +32,7 @@ const questionsQuerySchema = {
     ]).optional().describe('Type of question to retrieve'),
     lang: z.string().default('en').describe('Language for questions'),
     count: z.number().default(10).describe('Number of questions to return')
-};
+});
 
 export function registerInsightsTools(server: McpServer): void {
     server.registerTool('getProductAIQuestions', {
@@ -144,7 +144,7 @@ export function registerInsightsTools(server: McpServer): void {
 
     server.registerTool('getInsightTypes', {
         description: 'Get a summary of available AI insight types in Robotoff',
-        inputSchema: {}
+        inputSchema: z.object({})
     }, async () => {
         let message = '# Robotoff AI Insight Types\n\n';
         message += 'Robotoff is the AI system that analyzes product images and data.\n\n';

@@ -1,31 +1,31 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { PRICES_URL, PriceResult, PricesSearchResult } from './types.js';
 import { logger } from '../transport/transports.js';
 
 // Schema definitions
-const productPricesSchema = {
+const productPricesSchema = z.object({
     barcode: z.string().describe('Product barcode to get prices for'),
     page: z.number().default(1),
     pageSize: z.number().default(20)
-};
+});
 
-const locationPricesSchema = {
+const locationPricesSchema = z.object({
     locationOsmId: z.number().optional().describe('OpenStreetMap location ID'),
     locationOsmType: z.enum(['NODE', 'WAY', 'RELATION']).optional().describe('OpenStreetMap location type'),
     currency: z.string().optional().describe('Filter by currency (e.g., "EUR", "USD")'),
     page: z.number().default(1),
     pageSize: z.number().default(20)
-};
+});
 
-const priceSearchSchema = {
+const priceSearchSchema = z.object({
     barcode: z.string().optional().describe('Filter by product barcode'),
     currency: z.string().optional().describe('Filter by currency'),
     country: z.string().optional().describe('Filter by country'),
     orderBy: z.string().optional().describe('Order by field (e.g., "-date" for newest first)'),
     page: z.number().default(1),
     pageSize: z.number().default(20)
-};
+});
 
 /**
  * Get prices for a specific product
@@ -212,7 +212,7 @@ export function registerPriceTools(server: McpServer): void {
 
     server.registerTool('getRecentPrices', {
         description: 'Get the most recently added price data from the community',
-        inputSchema: { page: z.number().default(1), pageSize: z.number().default(20) }
+        inputSchema: z.object({ page: z.number().default(1), pageSize: z.number().default(20) })
     }, async ({ page, pageSize }) => {
         try {
             const result = await getRecentPrices(page ?? 1, pageSize ?? 20);

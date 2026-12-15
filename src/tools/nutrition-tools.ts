@@ -1,4 +1,4 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
     findProduct,
@@ -11,19 +11,19 @@ import {
 import { logger } from '../transport/transports.js';
 
 // Schema definitions
-const productIdentifierSchema = {
+const productIdentifierSchema = z.object({
     nameOrBarcode: z.string().describe('Product name or barcode (EAN/UPC)')
-};
+});
 
-const allergenCheckSchema = {
+const allergenCheckSchema = z.object({
     nameOrBarcode: z.string().describe('Product name or barcode'),
     allergen: z.string().describe('Allergen to check for (e.g., "gluten", "milk", "eggs", "nuts", "peanuts", "soy", "fish", "shellfish")')
-};
+});
 
-const multiAllergenSchema = {
+const multiAllergenSchema = z.object({
     nameOrBarcode: z.string().describe('Product name or barcode'),
     allergens: z.array(z.string()).describe('List of allergens to check (e.g., ["gluten", "milk", "eggs"])')
-};
+});
 
 export function registerNutritionTools(server: McpServer): void {
     server.registerTool('getNutriScore', {

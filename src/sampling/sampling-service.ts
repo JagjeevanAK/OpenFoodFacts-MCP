@@ -1,97 +1,126 @@
 /**
  * MCP Sampling Service
- * 
+ *
  * Provides AI completion capabilities via connected LLM clients.
  * Used for product analysis, comparisons, and recipe suggestions.
+ *
+ * On protocol revision 2026-07-28, server-initiated requests no longer
+ * exist. Sampling is requested through multi round-trip requests returned
+ * as `input_required` results from the tool handler. The SDK's legacy shim
+ * fulfils the same handler shape with `sampling/createMessage` for 2025-era
+ * clients.
  */
 
-import { CreateMessageResult } from "@modelcontextprotocol/sdk/types.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { z } from "zod";
+import {
+  CLIENT_CAPABILITIES_META_KEY,
+  ClientCapabilities,
+  CreateMessageRequestParams,
+  CreateMessageResult,
+  CreateMessageResultWithTools,
+  InputRequiredResult,
+  McpServer,
+  ServerContext,
+  inputRequired,
+  inputResponse
+} from "@modelcontextprotocol/server";
+
+export type SamplingResult = CreateMessageResult | CreateMessageResultWithTools;
 
 export interface SamplingRequest {
-  messages: Array<{
-    role: "user" | "assistant";
-    content: {
-      type: "text" | "image";
-      text?: string;
-      data?: string;
-      mimeType?: string;
-    }
-  }>;
-  modelPreferences?: {
-    hints?: Array<{ name?: string }>;
-    costPriority?: number;
-    speedPriority?: number;
-    intelligencePriority?: number;
-  };
+  messages: CreateMessageRequestParams["messages"];
+  modelPreferences?: CreateMessageRequestParams["modelPreferences"];
   systemPrompt?: string;
-  includeContext?: "none" | "thisServer" | "allServers";
   temperature?: number;
   maxTokens: number;
   stopSequences?: string[];
-  metadata?: Record<string, unknown>;
+  metadata?: CreateMessageRequestParams["metadata"];
 }
 
-const CreateMessageResultSchema = z.object({
-  model: z.string(),
-  stopReason: z.string().optional(),
-  role: z.enum(["user", "assistant"]),
-  content: z.object({
-    type: z.enum(["text", "image"]),
-    text: z.string().optional(),
-    data: z.string().optional(),
-    mimeType: z.string().optional(),
-  }),
-});
+export const SAMPLING_INPUT_KEY = "sampling";
+
+function toCreateMessageParams(request: SamplingRequest): CreateMessageRequestParams {
+  const params: CreateMessageRequestParams = {
+    messages: request.messages,
+    maxTokens: request.maxTokens
+  };
+
+  if (request.modelPreferences !== undefined) params.modelPreferences = request.modelPreferences;
+  if (request.systemPrompt !== undefined) params.systemPrompt = request.systemPrompt;
+  if (request.temperature !== undefined) params.temperature = request.temperature;
+  if (request.stopSequences !== undefined) params.stopSequences = request.stopSequences;
+  if (request.metadata !== undefined) params.metadata = request.metadata;
+
+  return params;
+}
 
 /**
- * Request a completion from an LLM via the connected client
+ * Build the multi round-trip result asking the client for a sampling response.
  */
-export async function requestSampling(
-  mcpServer: McpServer,
-  request: SamplingRequest
-): Promise<CreateMessageResult> {
-  try {
-    const response = await mcpServer.server.request({
-      method: "sampling/createMessage",
-      params: {
-        messages: request.messages,
-        modelPreferences: request.modelPreferences,
-        systemPrompt: request.systemPrompt,
-        includeContext: request.includeContext,
-        temperature: request.temperature,
-        maxTokens: request.maxTokens,
-        stopSequences: request.stopSequences,
-        metadata: request.metadata
-      }
-    }, CreateMessageResultSchema);
+export function requestSampling(request: SamplingRequest): InputRequiredResult {
+  return inputRequired({
+    inputRequests: {
+      [SAMPLING_INPUT_KEY]: inputRequired.createMessage(toCreateMessageParams(request))
+    }
+  });
+}
 
-    return response as CreateMessageResult;
-  } catch (error: unknown) {
-    const errorMessage = error instanceof Error ? error.message : String(error);
-    throw new Error(`Sampling request failed: ${errorMessage}`);
-  }
+/**
+ * Check whether the client declared sampling support for this request.
+ * Modern requests carry capabilities in the per-request envelope; legacy
+ * 2025-era connections carry them from the `initialize` handshake.
+ */
+export function canRequestSampling(ctx: ServerContext, server: McpServer): boolean {
+  const envelopeCapabilities = (ctx.mcpReq.envelope as Record<string, unknown> | undefined)?.[
+    CLIENT_CAPABILITIES_META_KEY
+  ] as ClientCapabilities | undefined;
+  const capabilities = envelopeCapabilities ?? server.server.getClientCapabilities();
+  return capabilities?.sampling !== undefined;
+}
+
+/**
+ * Read the sampling response from a retried request's `inputResponses`.
+ */
+export function getSamplingResponse(ctx: ServerContext): SamplingResult | undefined {
+  const response = inputResponse(ctx.mcpReq.inputResponses, SAMPLING_INPUT_KEY);
+  return response.kind === "sampling" ? response.result : undefined;
 }
 
 /**
  * Extract text from a sampling response
  */
-export function getResponseText(response: CreateMessageResult): string {
-  if (response.content.type === 'text') {
-    return response.content.text;
-  }
-  return '';
+export function getResponseText(response: SamplingResult): string {
+  const content: unknown = response.content;
+  const blocks = Array.isArray(content) ? content : [content];
+
+  return blocks
+    .map((block) => {
+      if (
+        block &&
+        typeof block === "object" &&
+        (block as { type?: unknown }).type === "text" &&
+        typeof (block as { text?: unknown }).text === "string"
+      ) {
+        return (block as { text: string }).text;
+      }
+      return "";
+    })
+    .filter((text) => text.length > 0)
+    .join("\n");
 }
 
 /**
  * Creates a recipe suggestion request for a product
  */
 export function createRecipeSuggestionRequest(productData: any): SamplingRequest {
-  const productName = productData.product_name || "this product";
+  const productName = productData.name || productData.product_name || "this product";
   const category = productData.categories || "food item";
-  const ingredients = productData.ingredients_text || "";
+  const ingredients = productData.ingredients || productData.ingredients_text || "";
+  const nutrition = productData.nutritionFacts || {};
   const nutriments = productData.nutriments || {};
+  const energy = nutrition.energy ?? nutriments["energy-kcal_100g"] ?? "unknown";
+  const fat = nutrition.fat ?? nutriments.fat_100g ?? "unknown";
+  const proteins = nutrition.proteins ?? nutriments.proteins_100g ?? "unknown";
+  const carbs = nutrition.carbohydrates ?? nutriments.carbohydrates_100g ?? "unknown";
   const allergens = productData.allergens || "";
   const brands = productData.brands || "";
 
@@ -102,10 +131,10 @@ export function createRecipeSuggestionRequest(productData: any): SamplingRequest
         content: {
           type: "text",
           text: `Generate recipe suggestions for ${productName} (${brands}). ` +
-            `Nutritional profile: Energy ${nutriments.energy_100g || "unknown"} kcal, ` +
-            `Fat ${nutriments.fat_100g || "unknown"}g, ` +
-            `Proteins ${nutriments.proteins_100g || "unknown"}g, ` +
-            `Carbs ${nutriments.carbohydrates_100g || "unknown"}g.\n\n` +
+            `Nutritional profile: Energy ${energy} kcal, ` +
+            `Fat ${fat}g, ` +
+            `Proteins ${proteins}g, ` +
+            `Carbs ${carbs}g.\n\n` +
             `Category: ${category}\nIngredients: ${ingredients}\nAllergens: ${allergens}`
         }
       }
@@ -127,7 +156,6 @@ For each recipe, provide:
 - Brief preparation steps
 - Approximate nutrition per serving
 - Health benefit highlight`,
-    includeContext: "thisServer",
     temperature: 0.7,
     maxTokens: 3500
   };

@@ -1,4 +1,4 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
     searchByCategory,
@@ -8,19 +8,19 @@ import {
 } from './helpers.js';
 import { logger } from '../transport/transports.js';
 
-const categorySchema = {
+const categorySchema = z.object({
     category: z.string().describe('Food category (e.g., "beverages", "snacks", "dairy", "organic")'),
     page: z.number().default(1),
     pageSize: z.number().default(10)
-};
+});
 
-const brandSchema = {
+const brandSchema = z.object({
     brand: z.string().describe('Brand name to search for'),
     page: z.number().default(1),
     pageSize: z.number().default(10)
-};
+});
 
-const advancedSearchSchema = {
+const advancedSearchSchema = z.object({
     query: z.string().optional().describe('Search query (product name, ingredients, etc.)'),
     category: z.string().optional().describe('Filter by category'),
     brand: z.string().optional().describe('Filter by brand'),
@@ -33,15 +33,15 @@ const advancedSearchSchema = {
     sortBy: z.enum(['popularity', 'nutriscore_score', 'ecoscore_score', 'created_t', 'last_modified_t']).optional(),
     page: z.number().default(1),
     pageSize: z.number().default(10)
-};
+});
 
-const autocompleteSchema = {
+const autocompleteSchema = z.object({
     query: z.string().describe('Autocomplete query'),
     taxonomyType: z.enum(['categories', 'brands', 'labels', 'countries', 'ingredients', 'allergens', 'additives'])
         .describe('Type of taxonomy to search'),
     lang: z.string().default('en').describe('Language code'),
     limit: z.number().default(10).describe('Maximum number of suggestions')
-};
+});
 
 export function registerCategoryTools(server: McpServer): void {
     server.registerTool('searchByCategory', {

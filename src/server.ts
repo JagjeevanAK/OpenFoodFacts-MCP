@@ -1,4 +1,4 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import express from 'express';
 import { setupStdioTransport, setupHttpTransport, logger } from './transport/transports.js';
@@ -7,10 +7,11 @@ import { handleStaticResource } from './resources/static-resources.js';
 import { registerTools } from './tools/index.js';
 
 /**
- * Start the MCP server with configured transports for food-aware consumers
- * The server can use either stdio (for VS Code extension) or HTTP (for browser clients)
+ * Create a fresh MCP server with all tools, resources, and prompts registered.
+ * The factory is invoked per request/connection by the v2 serving entries,
+ * which lets one definition serve both 2026-07-28 and legacy 2025-era clients.
  */
-export async function startServer() {
+export function createServer(): McpServer {
   const server = new McpServer(serverConfig, {
     capabilities: {
       resources: {},
@@ -92,9 +93,9 @@ export async function startServer() {
     {
       title: 'Analyze Product',
       description: 'Get a detailed health analysis of any food product',
-      argsSchema: {
-        barcode: z.string().describe('Product barcode or name')
-      }
+      argsSchema: z.object({
+              barcode: z.string().describe('Product barcode or name')
+            })
     },
     ({ barcode }) => ({
       messages: [
@@ -114,10 +115,10 @@ export async function startServer() {
     {
       title: 'Compare Products',
       description: 'Compare two products to find the healthier option',
-      argsSchema: {
-        product1: z.string().describe('First product (barcode or name)'),
-        product2: z.string().describe('Second product (barcode or name)')
-      }
+      argsSchema: z.object({
+              product1: z.string().describe('First product (barcode or name)'),
+              product2: z.string().describe('Second product (barcode or name)')
+            })
     },
     ({ product1, product2 }) => ({
       messages: [
@@ -137,9 +138,9 @@ export async function startServer() {
     {
       title: 'Find Healthy Alternatives',
       description: 'Find healthier alternatives to a product',
-      argsSchema: {
-        product: z.string().describe('Product to find alternatives for')
-      }
+      argsSchema: z.object({
+              product: z.string().describe('Product to find alternatives for')
+            })
     },
     ({ product }) => ({
       messages: [
@@ -159,10 +160,10 @@ export async function startServer() {
     {
       title: 'Check Allergens',
       description: 'Check if a product is safe for your allergies',
-      argsSchema: {
-        product: z.string().describe('Product barcode or name'),
-        allergens: z.string().describe('Your allergens (comma-separated)')
-      }
+      argsSchema: z.object({
+              product: z.string().describe('Product barcode or name'),
+              allergens: z.string().describe('Your allergens (comma-separated)')
+            })
     },
     ({ product, allergens }) => ({
       messages: [
@@ -182,9 +183,9 @@ export async function startServer() {
     {
       title: "What's for Dinner?",
       description: 'Get recipe ideas using a product',
-      argsSchema: {
-        product: z.string().describe('Main ingredient or product')
-      }
+      argsSchema: z.object({
+              product: z.string().describe('Main ingredient or product')
+            })
     },
     ({ product }) => ({
       messages: [
@@ -199,12 +200,18 @@ export async function startServer() {
     })
   );
 
+  return server;
+}
+
+/**
+ * Start the MCP server with configured transports for food-aware consumers
+ * The server can use either stdio (for VS Code extension) or HTTP (for browser clients)
+ */
+export async function startServer(): Promise<void> {
   if (process.env.TRANSPORT === 'stdio') {
-    await setupStdioTransport(server);
+    await setupStdioTransport(createServer);
   } else {
     const app = express();
-    await setupHttpTransport(server, app);
+    await setupHttpTransport(createServer, app);
   }
-
-  return server;
 }

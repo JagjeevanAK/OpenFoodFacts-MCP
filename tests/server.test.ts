@@ -1,16 +1,17 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-// Mock McpServer with correct method names from src/server.ts
-const mockServer = {
+const mockServer = vi.hoisted(() => ({
   registerResource: vi.fn(),
   registerTool: vi.fn(),
   registerPrompt: vi.fn(),
   connect: vi.fn().mockResolvedValue(undefined),
   server: { request: vi.fn() }
-};
+}));
 
-vi.mock('@modelcontextprotocol/sdk/server/mcp.js', () => ({
-  McpServer: vi.fn().mockImplementation(() => mockServer)
+vi.mock('@modelcontextprotocol/server', () => ({
+  McpServer: vi.fn(function MockMcpServer() {
+    return mockServer;
+  })
 }));
 
 vi.mock('../src/transport/transports.js', () => ({
@@ -28,12 +29,13 @@ vi.mock('../src/resources/static-resources.js', () => ({
 }));
 
 vi.mock('express', () => ({
-  default: vi.fn(() => ({ use: vi.fn(), get: vi.fn(), post: vi.fn(), listen: vi.fn() }))
+  default: vi.fn(() => ({ use: vi.fn(), all: vi.fn(), get: vi.fn(), post: vi.fn(), listen: vi.fn() }))
 }));
 
 // Import after mocks
-import { startServer } from '../src/server';
+import { createServer, startServer } from '../src/server';
 import { setupStdioTransport, setupHttpTransport } from '../src/transport/transports.js';
+import { registerTools } from '../src/tools/index.js';
 
 describe('Server', () => {
   const originalEnv = process.env;
@@ -48,29 +50,30 @@ describe('Server', () => {
     process.env = originalEnv;
   });
 
-  it('should create and return server', async () => {
-    const server = await startServer();
+  it('should create a fresh server from the factory', () => {
+    const server = createServer();
     expect(server).toBeDefined();
+    expect(registerTools).toHaveBeenCalled();
   });
 
-  it('should register resources', async () => {
-    await startServer();
-    expect(mockServer.registerResource).toHaveBeenCalled();
+  it('should register resources', () => {
+    createServer();
+    expect(mockServer.registerResource).toHaveBeenCalledTimes(6);
   });
 
-  it('should register prompts', async () => {
-    await startServer();
-    expect(mockServer.registerPrompt).toHaveBeenCalled();
+  it('should register prompts', () => {
+    createServer();
+    expect(mockServer.registerPrompt).toHaveBeenCalledTimes(5);
   });
 
   it('should use stdio transport when TRANSPORT=stdio', async () => {
     process.env.TRANSPORT = 'stdio';
     await startServer();
-    expect(setupStdioTransport).toHaveBeenCalled();
+    expect(setupStdioTransport).toHaveBeenCalledWith(createServer);
   });
 
   it('should use HTTP transport by default', async () => {
     await startServer();
-    expect(setupHttpTransport).toHaveBeenCalled();
+    expect(setupHttpTransport).toHaveBeenCalledWith(createServer, expect.any(Object));
   });
 });

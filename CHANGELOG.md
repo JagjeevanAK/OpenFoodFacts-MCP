@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Migrated from MCP SDK v1 (`@modelcontextprotocol/sdk`) to SDK v2 (`@modelcontextprotocol/server`, `@modelcontextprotocol/node`)
+- Server now speaks MCP protocol revision `2026-07-28` over stdio and Streamable HTTP, with a stateless fallback for 2025-era clients
+- Replaced server-initiated sampling requests with multi round-trip requests (`input_required` / `inputRequired.createMessage`) while keeping legacy-client sampling compatibility through the SDK shim
+- Updated tool and prompt schemas to explicit `z.object(...)` Standard Schema definitions
+- Added optional Host/Origin validation allowlists for HTTP deployments (`MCP_ALLOWED_HOSTS`, `MCP_ALLOWED_ORIGINS`)
+
+### Added
+
+- `Dockerfile` and `.dockerignore` for containerized and Cloud Run deployment on port 8080
+- Docker and Cloud Run deployment documentation in README
+
 ## [1.1.0] - 2025-12-28
 
 ### Added

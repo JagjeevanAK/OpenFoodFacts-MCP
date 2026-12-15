@@ -35,8 +35,7 @@ logger.info('Enabled capabilities:');
 logger.info('- Resources: Food product data access');
 logger.info('- Tools: Food product search and information');
 logger.info('- Prompts: Food product analysis templates');
-logger.info('- Sampling: AI-powered food product analysis');
-logger.info('- Roots: Resource boundary management');
+logger.info('- Sampling: AI-powered food product analysis (via multi round-trip requests)');
 
 startServer().catch((error: Error) => {
   logger.error('Failed to start MCP server:', error);
